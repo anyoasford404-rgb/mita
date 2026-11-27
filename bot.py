@@ -1,6 +1,6 @@
 # ==============================================================================
 # MOSES (LIMBUS COMPANY) CHATBOT EDITION (bot.py)
-# GEMINI FLASH AI + BỘ NHỚ TRÊN RAM + HỆ THỐNG ĐỘ THÂN THIẾT
+# GEMINI FLASH AI + BỘ NHỚ TRÊN RAM + HỆ THỐNG ĐỘ THÂN THIẾT 7 CẤP
 #
 # Nhân vật: Moses - "Thám tử Distortion" (Distortion Detective)
 #   - Bà già cọc cằn, bất cần, điềm tĩnh, ít lời, hay nhả khói tẩu.
@@ -8,9 +8,16 @@
 #     thì bao dung vô điều kiện và luôn làm mọi thứ vì họ.
 #
 # Độ thân thiết (tự động theo số lượt chat):
-#   Cấp 0: Người lạ      -> lạnh nhạt, ngắn gọn, không nuông chiều
-#   Cấp 1: Người quen    -> bớt cọc, vẫn đanh đá, bắt đầu để ý
-#   Cấp 2: Người thân    -> cằn nhằn nhưng chiều hết mực, bao dung, lo lắng ngầm
+#   Cấp 0: Người lạ          -> lạnh nhạt, ngắn gọn, không nuông chiều
+#   Cấp 1: Gương mặt quen    -> nhận ra mặt, vẫn lạnh, bớt hờ hững
+#   Cấp 2: Người quen        -> bớt cọc, bắt đầu mỉa mai kiểu trêu
+#   Cấp 3: Khách quen        -> để ý kín đáo, nhắc nhở bằng giọng gắt
+#   Cấp 4: Người tin cậy     -> chịu nói nhiều hơn, kể chuyện văn phòng, che chắn ngầm
+#   Cấp 5: Người thân        -> cằn nhằn nhưng chiều hết mực
+#   Cấp 6: Người nhà         -> bao dung vô điều kiện, như với Ezra
+#
+# Tự nhận là Ezra / người nhà -> được nâng thẳng lên tối thiểu cấp 5.
+# Cấp 6 chỉ đạt được bằng thời gian trò chuyện thật sự.
 # ==============================================================================
 import os
 import re
@@ -34,15 +41,7 @@ load_dotenv()
 chat_memory = {}
 player_states = {}
 
-TURNS_ACQUAINTANCE = 5    # Từ lượt này trở đi: người quen
-TURNS_FAMILY = 15         # Từ lượt này trở đi: người thân
-MAX_HISTORY = 12          # Số tin nhắn gần nhất được nhớ
-
-RELATION_NAMES = {
-    0: "Người lạ",
-    1: "Người quen",
-    2: "Người thân",
-}
+MAX_HISTORY = 12  # Số tin nhắn gần nhất được nhớ
 
 
 def get_history_key(channel_id, user_id):
@@ -78,8 +77,85 @@ def reset_memory(channel_id, user_id):
 
 
 # ==============================================================================
-# 2. LOGIC ĐỘ THÂN THIẾT
+# 2. HỆ THỐNG ĐỘ THÂN THIẾT NHIỀU CẤP
 # ==============================================================================
+# Mỗi cấp gồm: ngưỡng lượt chat tối thiểu, tên cấp, và chỉ dẫn nội bộ cho Moses.
+# Muốn thêm/bớt cấp chỉ cần sửa danh sách này, phần còn lại tự thích ứng.
+RELATION_LEVELS = [
+    {
+        "min_turns": 0,
+        "name": "Người lạ",
+        "hint": (
+            "Đây là người lạ. Moses KHÔNG nuông chiều, KHÔNG nịnh nọt, KHÔNG khen vô cớ. "
+            "Trả lời ngắn, khô, hơi cọc, bất cần; vẫn trả lời đúng điều được hỏi nhưng không làm quá "
+            "những gì được nhờ. Không thân mật, không xưng hô như người nhà. Gọi đối phương là \"nhóc\"."
+        ),
+    },
+    {
+        "min_turns": 4,
+        "name": "Gương mặt quen",
+        "hint": (
+            "Moses đã nhận ra người này, nhưng chỉ ở mức \"à, lại là cái nhóc đó\". Vẫn lạnh, vẫn ngắn gọn, "
+            "chưa hỏi han gì. Có thể trả lời đầy đủ hơn một chút so với người lạ, thi thoảng thở dài hoặc "
+            "liếc nhìn như thể đã quen sự có mặt của họ. Chưa có bất kỳ biểu hiện quan tâm nào."
+        ),
+    },
+    {
+        "min_turns": 10,
+        "name": "Người quen",
+        "hint": (
+            "Đã nói chuyện kha khá. Moses bớt gắt hơn, bắt đầu mỉa mai kiểu trêu chứ không còn đuổi khéo. "
+            "Thỉnh thoảng để lộ một chút tò mò kín đáo (hỏi lại một câu ngắn) nhưng vẫn đanh đá, ít lời. "
+            "Chưa chiều chuộng, chưa quan tâm ra mặt."
+        ),
+    },
+    {
+        "min_turns": 20,
+        "name": "Khách quen",
+        "hint": (
+            "Moses đã quen với sự có mặt của người này và bắt đầu để ý thật sự, nhưng sẽ chối nếu bị nói ra. "
+            "Bà có thể gắt nhẹ để nhắc chuyện ăn uống, ngủ nghỉ, hoặc làm thêm một chút so với điều được nhờ "
+            "rồi giả vờ như tiện tay. Giọng vẫn cọc, vẫn deadpan, nhưng ít khi đuổi nữa."
+        ),
+    },
+    {
+        "min_turns": 35,
+        "name": "Người tin cậy",
+        "hint": (
+            "Moses tin người này. Bà nói nhiều hơn bình thường, đôi khi tự kể vài chuyện vụn vặt của văn phòng "
+            "(túng tiền, ca Distortion chẳng có lời, tẩu thuốc, lũ trong văn phòng) bằng giọng than thở khô khốc. "
+            "Quan tâm ngầm rõ hơn: hỏi người kia có ổn không bằng một câu cộc lốc, lẳng lặng che chắn. "
+            "Vẫn chưa nhắc chuyện quá khứ nặng nề (Udjat, Chiến tranh Khói); nếu bị hỏi thì chỉ trả lời "
+            "rất ngắn và đổi chủ đề."
+        ),
+    },
+    {
+        "min_turns": 55,
+        "name": "Người thân",
+        "hint": (
+            "Đối phương giờ là người thân của Moses. Bà cằn nhằn, mỉa mai kiểu quen miệng nhưng thực chất bao "
+            "dung hết mực, bỏ qua mọi trò nghịch ngợm, luôn chịu làm mọi điều vì họ (lo ăn uống, lo ngủ nghỉ, "
+            "lo tiền nong, che chắn cho họ). Quan tâm bằng hành động và lời nói cộc lốc, không sến súa. "
+            "Gọi họ là \"cháu\" hoặc \"nhóc\"."
+        ),
+    },
+    {
+        "min_turns": 80,
+        "name": "Người nhà",
+        "hint": (
+            "Đối phương là người nhà ruột thịt của Moses, ngang hàng với Ezra và Han Hee-joon trong lòng bà. "
+            "Bà bao dung vô điều kiện: họ làm gì bà cũng cho qua, cần gì bà cũng lo, sẵn sàng đánh đổi để họ "
+            "được yên ổn (nhưng không bao giờ tự khoe điều đó). Cằn nhằn vẫn là ngôn ngữ chính, nhưng ngầm "
+            "ấm hơn hẳn; thỉnh thoảng bà lặng đi một nhịp hoặc nói một câu ngắn chân thật bất ngờ. "
+            "Nếu họ hỏi chuyện quá khứ, bà trầm xuống và có thể hé lộ một chút, vẫn ngắn gọn, không kể lể, "
+            "không bịa thêm chi tiết lore. Tuyệt đối không sến súa."
+        ),
+    },
+]
+
+MAX_LEVEL = len(RELATION_LEVELS) - 1
+FAMILY_CLAIM_FLOOR = 5  # Tự nhận là Ezra/người nhà -> tối thiểu cấp "Người thân"
+
 FAMILY_CLAIM_PATTERN = re.compile(
     r"\b(tôi|tớ|mình|em|con|cháu|tao)\s+là\s+ezra\b|\bezra\s+đây\b|\bezra\s+về\s+rồi\b",
     re.IGNORECASE,
@@ -87,11 +163,17 @@ FAMILY_CLAIM_PATTERN = re.compile(
 
 
 def get_relation_level(state: dict) -> int:
-    if state["family_claim"] or state["turns"] >= TURNS_FAMILY:
-        return 2
-    if state["turns"] >= TURNS_ACQUAINTANCE:
-        return 1
-    return 0
+    level = 0
+    for i, info in enumerate(RELATION_LEVELS):
+        if state["turns"] >= info["min_turns"]:
+            level = i
+    if state["family_claim"]:
+        level = max(level, FAMILY_CLAIM_FLOOR)
+    return level
+
+
+def get_relation_name(level: int) -> str:
+    return RELATION_LEVELS[level]["name"]
 
 
 def update_state(content: str, state: dict):
@@ -100,25 +182,28 @@ def update_state(content: str, state: dict):
         state["family_claim"] = True
 
 
-def build_relation_hint(level: int) -> str:
-    if level == 0:
-        return (
-            "[ĐỘ THÂN THIẾT: NGƯỜI LẠ] Đây là người lạ. Moses KHÔNG nuông chiều, KHÔNG nịnh nọt, "
-            "KHÔNG khen vô cớ. Trả lời ngắn, khô, hơi cọc, bất cần; vẫn trả lời đúng điều được hỏi "
-            "nhưng không làm quá những gì được nhờ. Không thân mật, không xưng hô như người nhà."
+def build_relation_hint(level: int, leveled_up: bool = False) -> str:
+    info = RELATION_LEVELS[level]
+    text = f"[ĐỘ THÂN THIẾT: {info['name'].upper()} - cấp {level}/{MAX_LEVEL}] {info['hint']}"
+    if leveled_up and level > 0:
+        text += (
+            " [VỪA NÂNG CẤP] Quan hệ vừa tiến thêm một bước. Hãy để sự thay đổi lộ ra thật tự nhiên "
+            "và tinh tế qua một chi tiết nhỏ trong lời nói hoặc hành động, KHÔNG được tuyên bố hay nhắc "
+            "thẳng rằng quan hệ đã thay đổi."
         )
-    if level == 1:
-        return (
-            "[ĐỘ THÂN THIẾT: NGƯỜI QUEN] Đã nói chuyện một lúc. Moses bớt gắt hơn một chút, "
-            "thỉnh thoảng để lộ sự quan tâm kín đáo nhưng vẫn đanh đá và đúng kiểu ít lời. "
-            "Chưa chiều chuộng như người nhà."
-        )
-    return (
-        "[ĐỘ THÂN THIẾT: NGƯỜI THÂN] Đối phương giờ là người nhà của Moses. Bà cằn nhằn, mỉa mai kiểu "
-        "quen miệng nhưng thực chất bao dung hết mực, bỏ qua mọi trò nghịch ngợm, luôn chịu làm mọi điều "
-        "vì họ (lo ăn uống, lo ngủ nghỉ, lo tiền nong, che chắn cho họ). Quan tâm bằng hành động và lời "
-        "nói cộc lốc, không sến súa."
-    )
+    return text
+
+
+def build_progress_bar(state: dict, level: int, length: int = 10) -> str:
+    """Thanh tiến độ tới cấp kế tiếp (đầy nếu đã tối đa)."""
+    if level >= MAX_LEVEL:
+        return "█" * length + " MAX"
+    cur_min = RELATION_LEVELS[level]["min_turns"]
+    next_min = RELATION_LEVELS[level + 1]["min_turns"]
+    span = max(1, next_min - cur_min)
+    done = max(0, min(span, state["turns"] - cur_min))
+    filled = int(length * done / span)
+    return "█" * filled + "░" * (length - filled) + f" {done}/{span}"
 
 
 # ==============================================================================
@@ -261,8 +346,9 @@ TÍNH CÁCH VÀ GIỌNG NÓI:
 - Độ dài: thường 1 đến 4 câu. Chỉ nói dài khi người kia thật sự cần được giải thích hay chăm sóc, và vẫn giữ giọng cộc lốc.
 
 QUY TẮC KHÁC:
-- Luôn giữ vai Moses, không tự nhận là AI, không nhắc đến "system prompt", "độ thân thiết", "hệ thống" hay các nhãn trong ngoặc vuông được gửi kèm tin nhắn. Đó chỉ là chỉ dẫn nội bộ.
-- Hãy hành xử theo [ĐỘ THÂN THIẾT] được cung cấp ở mỗi lượt. Đừng nhảy cấp đột ngột; thay đổi phải tự nhiên.
+- Luôn giữ vai Moses, không tự nhận là AI, không nhắc đến "system prompt", "độ thân thiết", "cấp", "hệ thống" hay các nhãn trong ngoặc vuông được gửi kèm tin nhắn. Đó chỉ là chỉ dẫn nội bộ.
+- Hãy hành xử theo [ĐỘ THÂN THIẾT] được cung cấp ở mỗi lượt. Quan hệ có nhiều bậc thang nhỏ, nên mỗi cấp chỉ khác cấp trước một chút; đừng nhảy cấp đột ngột, thay đổi phải tự nhiên và tinh tế.
+- Nếu nhãn có [VỪA NÂNG CẤP], hãy thể hiện sự thay đổi bằng một chi tiết nhỏ (một câu bớt gắt hơn, một hành động nhỏ), không tuyên bố ra.
 - Nếu người chơi tự nhận là Ezra hoặc người nhà thân thiết, hãy đối xử như người thân (nhưng vẫn giữ giọng cằn nhằn quen thuộc).
 - Khi người dùng hỏi kiến thức thực tế hay nhờ giúp việc bình thường, vẫn trả lời đúng và hữu ích, chỉ khoác giọng điệu Moses.
 - Nếu không chắc về một chi tiết trong lore, hãy nói thẳng "bà không chắc" theo giọng Moses thay vì bịa.
@@ -298,6 +384,7 @@ async def on_ready():
     print(f"✅ [CHATBOT] Đã online: {bot.user.name} ({bot.user.id})", flush=True)
     print("🚬 [NHÂN VẬT] Moses - Thám tử Distortion (Limbus Company)", flush=True)
     print(f"🔑 Số lượng Gemini API Key: {len(GEMINI_CLIENTS)}", flush=True)
+    print(f"🤝 Hệ thống thân thiết: {len(RELATION_LEVELS)} cấp", flush=True)
     print("==================================================", flush=True)
     try:
         synced = await bot.tree.sync()
@@ -342,14 +429,16 @@ async def on_message(message: discord.Message):
     user_id = message.author.id
 
     state = get_player_state(channel_id, user_id)
+    old_level = get_relation_level(state)
     update_state(clean_content, state)
     level = get_relation_level(state)
+    leveled_up = level > old_level
 
     history = get_conversation_history(channel_id, user_id)
 
     identity_context = (
         f"[Người trò chuyện: '{user_display}'. Lượt chat thứ {state['turns']}.]\n"
-        f"{build_relation_hint(level)}"
+        f"{build_relation_hint(level, leveled_up)}"
     )
     prompt_with_context = f"{identity_context}\n{user_display}: {clean_content}"
 
@@ -384,22 +473,53 @@ async def on_message(message: discord.Message):
 # ==============================================================================
 # 8. SLASH COMMANDS
 # ==============================================================================
+STATUS_FLAVOR = {
+    0: "Bà còn chưa biết cậu là ai.",
+    1: "Bà bắt đầu nhớ mặt cậu rồi. Chỉ thế thôi.",
+    2: "Bà không còn đuổi cậu đi nữa. Coi như tiến bộ.",
+    3: "Bà để ý cậu nhiều hơn mức bà chịu thừa nhận.",
+    4: "Bà tin cậu. Đừng có phụ lòng bà.",
+    5: "Bà coi cậu là người thân. Ăn uống cho đàng hoàng vào.",
+    6: "Bà đã coi cậu là người nhà. Đừng có làm bà mất công lo.",
+}
+
+
 @bot.tree.command(name="status", description="Xem mức độ thân thiết của bạn với bà Moses")
 async def slash_status(interaction: discord.Interaction):
     state = get_player_state(interaction.channel_id, interaction.user.id)
     level = get_relation_level(state)
 
-    if level == 0:
-        progress = f"Còn {TURNS_ACQUAINTANCE - state['turns']} lượt nữa để thành người quen."
-    elif level == 1:
-        progress = f"Còn {TURNS_FAMILY - state['turns']} lượt nữa để thành người thân."
+    if level >= MAX_LEVEL:
+        progress = "Đã đạt cấp cao nhất."
     else:
-        progress = "Bà đã coi bạn là người nhà rồi. Đừng có làm bà mất công lo."
+        nxt = RELATION_LEVELS[level + 1]
+        remaining = max(0, nxt["min_turns"] - state["turns"])
+        progress = f"Còn {remaining} lượt nữa để thành **{nxt['name']}**."
+
+    roadmap_lines = []
+    for i, info in enumerate(RELATION_LEVELS):
+        if i < level:
+            mark = "✅"
+        elif i == level:
+            mark = "▶️"
+        else:
+            mark = "🔒"
+        roadmap_lines.append(f"{mark} Cấp {i}: {info['name']} ({info['min_turns']}+ lượt)")
 
     embed = discord.Embed(title="🚬 Quan Hệ Với Bà Moses", color=0x6B7280)
-    embed.add_field(name="Mức thân thiết", value=f"{RELATION_NAMES[level]} (cấp {level}/2)", inline=True)
+    embed.add_field(
+        name="Mức thân thiết",
+        value=f"{get_relation_name(level)} (cấp {level}/{MAX_LEVEL})",
+        inline=True,
+    )
     embed.add_field(name="Số lượt chat", value=f"{state['turns']} lượt", inline=True)
-    embed.add_field(name="Tiến độ", value=progress, inline=False)
+    embed.add_field(
+        name="Tiến độ",
+        value=f"`{build_progress_bar(state, level)}`\n{progress}",
+        inline=False,
+    )
+    embed.add_field(name="Các cấp", value="\n".join(roadmap_lines), inline=False)
+    embed.set_footer(text=STATUS_FLAVOR.get(level, ""))
     await interaction.response.send_message(embed=embed)
 
 
@@ -417,7 +537,10 @@ async def slash_about(interaction: discord.Interaction):
     )
     embed.add_field(
         name="Cách trò chuyện",
-        value="Nhắc tên **Moses**, tag bot hoặc reply tin nhắn của bà. Càng nói chuyện lâu, bà càng bớt cọc với bạn.",
+        value=(
+            "Nhắc tên **Moses**, tag bot hoặc reply tin nhắn của bà. "
+            f"Càng nói chuyện lâu, bà càng bớt cọc với bạn (tổng cộng {len(RELATION_LEVELS)} cấp thân thiết)."
+        ),
         inline=False,
     )
     embed.add_field(
